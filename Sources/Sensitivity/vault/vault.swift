@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 public extension Sensitivity {
@@ -85,7 +86,21 @@ public extension Sensitivity {
             }
         }
 
+        /// How a new value gets its handle id.
+        public enum HandleIDs: Sendable {
+            /// Random per vault: the same value gets different ids in different
+            /// vaults (sessions cannot be correlated).
+            case random
+
+            /// `HMAC-SHA256(key, kind + value)`, first 4 bytes: every vault with the
+            /// same key gives a value the same id, so pseudonyms match across
+            /// processes without shared state. A collision with another value in
+            /// this vault falls back to a random id.
+            case keyed(Data)
+        }
+
         public let lifetime: Duration?
+        public let ids: HandleIDs
         private let store: (any VaultStore)?
         private var entries: [String: Entry] = [:]
         /// kind + value → handle id, so a value keeps its handle.
@@ -94,9 +109,14 @@ public extension Sensitivity {
 
         /// A vault in memory; with `store`, entries are loaded from it and
         /// saved to it on every change.
-        public init(lifetime: Duration? = .seconds(24 * 60 * 60), store: (any VaultStore)? = nil) {
+        public init(
+            lifetime: Duration? = .seconds(24 * 60 * 60),
+            store: (any VaultStore)? = nil,
+            ids: HandleIDs = .random
+        ) {
             self.lifetime = lifetime
             self.store = store
+            self.ids = ids
             if let loaded = try? store?.load() {
                 let now = Date()
                 for entry in loaded where (entry.expires ?? .distantFuture) > now {
@@ -134,10 +154,10 @@ public extension Sensitivity {
                 }
                 return entry.handle
             }
-            var id: String
-            repeat {
+            var id = Self.keyedID(kind: kind, value: value, ids: ids) ?? ""
+            while id.isEmpty || entries[id] != nil {
                 id = String(format: "%08x", UInt32.random(in: .min ... .max))
-            } while entries[id] != nil
+            }
             let now = Date()
             let entry = Entry(
                 handle: Handle(kind: kind, id: id),
@@ -157,6 +177,25 @@ public extension Sensitivity {
             known = nil
             persist()
             return entry.handle
+        }
+
+        static func keyedID(
+            kind: Kind,
+            value: String,
+            ids: HandleIDs
+        ) -> String? {
+            guard case .keyed(let key) = ids else {
+                return nil
+            }
+
+            let mac = HMAC<SHA256>.authenticationCode(
+                for: Data((kind.rawValue + "\u{1F}" + value).utf8),
+                using: SymmetricKey(data: key)
+            )
+
+            return mac.prefix(4)
+                .map { String(format: "%02x", $0) }
+                .joined()
         }
 
         /// The value behind `handle`; nil when unknown or expired.

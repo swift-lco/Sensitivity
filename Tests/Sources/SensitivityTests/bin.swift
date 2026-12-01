@@ -29,6 +29,14 @@ enum SensitivityTestSuite {
         "sensitivity",
         title: "Sensitivity: detection, scoring, replacement"
     ) {
+        Test("vault-keyed-ids-match-across-vaults", tags: ["vault"]) {
+            try await SensitivityTests.keyedIDsMatchAcrossVaults()
+        }
+
+        Test("vault-file-store-private", tags: ["vault"]) {
+            try await SensitivityTests.fileStoreKeepsEntriesPrivately()
+        }
+
         Test("contacts-found-with-offsets", tags: ["detect", "contacts"]) {
             try SensitivityTests.contactsFoundWithOffsets()
         }
